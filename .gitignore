@@ -1,0 +1,5 @@
+﻿*.obj
+*.ilk
+*.lst
+*.bak
+__pycache__/
