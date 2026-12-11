@@ -14,6 +14,12 @@ DT = 1.0 / (FPS * SUB_STEPS)
 
 GRAVITY = -600.0
 BALL_RADIUS = 10.0
+GREEN_ROLL_DECEL = 360.0     # 果嶺切向減速度 (px/s²)
+GROUND_ROLL_DECEL = 192.0    # 其他地面切向減速度 (px/s²)
+SETTLE_STEPS = 12            # 連續 0.05 秒的物理子步
+SETTLE_CONTACT_GAP = 0.02    # 貼地容差 (px)
+SETTLE_NORMAL_SPEED = 0.5    # 法向速率上限 (px/s)
+SETTLE_SPEED_SQ = 45.0       # 總速率平方上限 (px²/s²)
 START_X = 160.0
 START_Y = 480.0
 
@@ -24,6 +30,7 @@ POWER_SPEED = 14.0          # 每幀蓄力條增加量 (0 ~ 100)
 
 HOLE_WIDTH = 44.0           # 球洞寬度 (左右各 22 px)
 HOLE_MAX_SPEED = 420.0      # 進洞允許的最大速度門檻
+HOLE_LIP_GAP = 0.5          # 球底與洞口的接觸容差 (px)
 
 # 遊戲狀態機常數
 STATE_AIMING = 0            # 等待瞄準 (可按上下/左右鍵調角度，按住空白鍵蓄力)
@@ -90,6 +97,7 @@ class Ball:
         self.radius = BALL_RADIUS
         self.vx = 0.0
         self.vy = 0.0
+        self.settled_steps = 0
 
 
 class Cloud:
@@ -176,10 +184,9 @@ def generate_ground():
 # 物理更新與法線半徑碰撞
 # ==============================================================================
 def step_ball_physics(ball, gravity, wind_ax, ground_y, normals, hole_x, hole_y):
-    settled_steps = 0
-
     for _ in range(SUB_STEPS):
         # 1. 積分速度與位置 (重力 + 風力)
+        prev_y = ball.y
         ball.vy += gravity * DT
         ball.vx += wind_ax * DT
         ball.x += ball.vx * DT
@@ -187,18 +194,22 @@ def step_ball_physics(ball, gravity, wind_ax, ground_y, normals, hole_x, hole_y)
 
         # 2. 左右邊界檢查
         if ball.x < ball.radius or ball.x >= (SCREEN_W - ball.radius):
+            ball.settled_steps = 0
             return 1
 
         # 3. 進洞判定
         dx_hole = abs(ball.x - hole_x)
-        dy_hole = abs(ball.y - (hole_y + ball.radius))
+        lip_y = hole_y + ball.radius
         speed_sq = ball.vx * ball.vx + ball.vy * ball.vy
-        if dx_hole <= (HOLE_WIDTH * 0.45) and dy_hole <= 14.0:
+        # 球底須滾到或向下穿過洞口高度，避免吸入上方飛過的球。
+        reaches_lip = prev_y >= lip_y - HOLE_LIP_GAP and ball.y <= lip_y + HOLE_LIP_GAP
+        if dx_hole <= HOLE_WIDTH * 0.45 and ball.vy <= 0.0 and reaches_lip:
             if speed_sq <= (HOLE_MAX_SPEED * HOLE_MAX_SPEED):
                 ball.x = hole_x
                 ball.y = hole_y - 4.0
                 ball.vx = 0.0
                 ball.vy = 0.0
+                ball.settled_steps = 0
                 return 3
 
         # 4. 取得所在線段索引與插值地面高度
@@ -213,39 +224,48 @@ def step_ball_physics(ball, gravity, wind_ax, ground_y, normals, hole_x, hole_y)
         surf_y = ground_y[seg] + (ground_y[seg + 1] - ground_y[seg]) * t
 
         nx, ny = normals[seg]
+        tx, ty = ny, -nx
         dist_to_surface = (ball.y - surf_y) * ny
 
         # 5. 法線半徑碰撞修正
-        if dist_to_surface < ball.radius:
+        penetrating = dist_to_surface < ball.radius
+        if penetrating:
             penetration = ball.radius - dist_to_surface
             ball.x += penetration * nx
             ball.y += penetration * ny
+            dist_to_surface = ball.radius
 
+        decel = GREEN_ROLL_DECEL if 800.0 <= ball.x <= 1000.0 else GROUND_ROLL_DECEL
+        if penetrating:
             vn = ball.vx * nx + ball.vy * ny
 
             if vn < 0.0:
-                vtx = ball.vx - vn * nx
-                vty = ball.vy - vn * ny
-
-                friction = 0.985 if (800.0 <= ball.x <= 1000.0) else 0.992
-                vtx *= friction
-                vty *= friction
+                # 將速度投影到單位切線，再扣除固定速量，最多減到零。
+                vt = ball.vx * tx + ball.vy * ty
+                vt = math.copysign(max(0.0, abs(vt) - decel * DT), vt)
 
                 restitution = 0.52 if vn < -35.0 else 0.0
                 new_vn = -restitution * vn
 
-                ball.vx = vtx + new_vn * nx
-                ball.vy = vty + new_vn * ny
+                ball.vx = vt * tx + new_vn * nx
+                ball.vy = vt * ty + new_vn * ny
 
-            if (ball.vx * ball.vx + ball.vy * ball.vy) < 45.0:
-                settled_steps += 1
+        # 使用碰撞處理後的速度，確認球持續貼地且移動緩慢。
+        normal_speed = abs(ball.vx * nx + ball.vy * ny)
+        speed_sq = ball.vx * ball.vx + ball.vy * ball.vy
+        tangent_accel = wind_ax * tx + gravity * ty
+        if (dist_to_surface <= ball.radius + SETTLE_CONTACT_GAP
+                and normal_speed <= SETTLE_NORMAL_SPEED
+                and speed_sq < SETTLE_SPEED_SQ
+                and abs(tangent_accel) <= decel):
+            ball.settled_steps += 1
+            if ball.settled_steps >= SETTLE_STEPS:
+                ball.vx = 0.0
+                ball.vy = 0.0
+                ball.settled_steps = 0
+                return 2
         else:
-            settled_steps = 0
-
-    if settled_steps >= SUB_STEPS:
-        ball.vx = 0.0
-        ball.vy = 0.0
-        return 2
+            ball.settled_steps = 0
 
     return 0
 
@@ -384,7 +404,7 @@ def reset_level():
     seg = int(ball.x // 20.0)
     t = (ball.x - seg * 20.0) / 20.0
     surf_y = ground_y[seg] + (ground_y[seg + 1] - ground_y[seg]) * t
-    ball.y = surf_y + ball.radius
+    ball.y = surf_y + ball.radius / normals[seg][1]
 
     wind_ax = random.randint(-150, 150)
     return ground_y, normals, hole_x, hole_y, ball, wind_ax
@@ -451,6 +471,7 @@ def main():
                     dx, dy = AIM_DIRS[dir_idx]
                     ball.vx = dx * launch_speed
                     ball.vy = dy * launch_speed
+                    ball.settled_steps = 0
 
                     shots_left -= 1
                     power = 0.0
