@@ -5,11 +5,11 @@ REM Uses MicroSoft Macro Assembler version 6.11 and 32-bit Incremental Linker ve
 REM Created by Huang 
 
 REM delete related files
-REM 	del lab1.lst
-REM 	del lab1.obj
-REM 	del lab1.ilk
-REM 	del lab1.pdb
-REM 	del lab1.exe
+REM 	del lab2.lst
+REM 	del lab2.obj
+REM 	del lab2.ilk
+REM 	del lab2.pdb
+REM 	del lab2.exe
 
 
 REM /c          assemble without linking
@@ -18,7 +18,7 @@ REM /Zi         generate symbolic debugging information for WinDBG
 REM /Fl		Generate a listing file
  
 
-ML /c /coff /Zi   lab1.asm
+ML /c /coff /Zi   lab2.asm
 if errorlevel 1 goto terminate
 
 REM /debug              generate symbolic debugging information
@@ -32,11 +32,11 @@ REM Kernel32.lib        library procedures to be invoked from the program
 REM irvine32.lib
 REM user32.lib
 
-LINK /INCREMENTAL:no /debug /subsystem:console /entry:start /out:lab1.exe lab1.obj Kernel32.lib irvine32.lib user32.lib
+LINK /INCREMENTAL:no /debug /subsystem:console /entry:start /out:lab2.exe lab2.obj Kernel32.lib irvine32.lib user32.lib
 if errorlevel 1 goto terminate
 
 REM Display all files related to this program:
-DIR lab1.*
+DIR lab2.*
 
 :terminate
 pause

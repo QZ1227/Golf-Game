@@ -28,9 +28,12 @@ MIN_POWER = 150.0           # 最小發射初速 (px/s)
 MAX_POWER = 1050.0          # 最大發射初速 (px/s)
 POWER_SPEED = 14.0          # 每幀蓄力條增加量 (0 ~ 100)
 
-HOLE_WIDTH = 44.0           # 球洞寬度 (左右各 22 px)
-HOLE_MAX_SPEED = 420.0      # 進洞允許的最大速度門檻
+HOLE_WIDTH = 26.0           # 球洞寬度 (左右各 13 px)
 HOLE_LIP_GAP = 0.5          # 球底與洞口的接觸容差 (px)
+HOLE_DEPTH = 72.0           # 洞底比果嶺低 72 px
+HOLE_WALL_RESTITUTION = 0.35
+HOLE_FLOOR_RESTITUTION = 0.58
+HOLE_REST_SPEED = 8.0        # 洞底速度低於此值時視為完全靜止
 
 # 遊戲狀態機常數
 STATE_AIMING = 0            # 等待瞄準 (可按上下/左右鍵調角度，按住空白鍵蓄力)
@@ -98,6 +101,8 @@ class Ball:
         self.vx = 0.0
         self.vy = 0.0
         self.settled_steps = 0
+        self.in_hole = False
+        self.hole_bounces = 0
 
 
 class Cloud:
@@ -197,22 +202,50 @@ def step_ball_physics(ball, gravity, wind_ax, ground_y, normals, hole_x, hole_y)
             ball.settled_steps = 0
             return 1
 
-        # 3. 進洞判定
-        dx_hole = abs(ball.x - hole_x)
-        lip_y = hole_y + ball.radius
-        speed_sq = ball.vx * ball.vx + ball.vy * ball.vy
-        # 球底須滾到或向下穿過洞口高度，避免吸入上方飛過的球。
-        reaches_lip = prev_y >= lip_y - HOLE_LIP_GAP and ball.y <= lip_y + HOLE_LIP_GAP
-        if dx_hole <= HOLE_WIDTH * 0.45 and ball.vy <= 0.0 and reaches_lip:
-            if speed_sq <= (HOLE_MAX_SPEED * HOLE_MAX_SPEED):
-                ball.x = hole_x
-                ball.y = hole_y - 4.0
-                ball.vx = 0.0
-                ball.vy = 0.0
+        # 3. 球從洞口落入洞腔。球身需能完整通過洞口，且正在向下。
+        half_opening = HOLE_WIDTH * 0.5
+        inner_half_width = half_opening - ball.radius
+        if not ball.in_hole:
+            lip_y = hole_y + ball.radius
+            crossed_lip = (prev_y >= lip_y - HOLE_LIP_GAP
+                           and ball.y <= lip_y + HOLE_LIP_GAP)
+            if (crossed_lip and ball.vy < 0.0
+                    and abs(ball.x - hole_x) <= inner_half_width):
+                ball.in_hole = True
+                ball.x = max(hole_x - inner_half_width,
+                             min(hole_x + inner_half_width, ball.x))
                 ball.settled_steps = 0
-                return 3
 
-        # 4. 取得所在線段索引與插值地面高度
+        # 4. 洞內有兩側牆與洞底。洞底每次碰撞都會反彈並計數。
+        if ball.in_hole:
+            left_wall = hole_x - inner_half_width
+            right_wall = hole_x + inner_half_width
+            if ball.x < left_wall:
+                ball.x = left_wall
+                if ball.vx < 0.0:
+                    ball.vx = -ball.vx * HOLE_WALL_RESTITUTION
+            elif ball.x > right_wall:
+                ball.x = right_wall
+                if ball.vx > 0.0:
+                    ball.vx = -ball.vx * HOLE_WALL_RESTITUTION
+
+            floor_contact_y = hole_y - HOLE_DEPTH + ball.radius
+            if ball.y < floor_contact_y:
+                ball.y = floor_contact_y
+                if ball.vy < 0.0:
+                    ball.vy = -ball.vy * HOLE_FLOOR_RESTITUTION
+                    ball.vx *= 0.72
+                    ball.hole_bounces += 1
+                    # 至少反彈兩次後，繼續模擬直到球落回洞底並停止。
+                    if (ball.hole_bounces >= 2
+                            and abs(ball.vx) <= HOLE_REST_SPEED
+                            and abs(ball.vy) <= HOLE_REST_SPEED):
+                        ball.vx = 0.0
+                        ball.vy = 0.0
+                        return 3
+            continue
+
+        # 5. 取得所在線段索引與插值地面高度
         seg = int(ball.x // 20.0)
         if seg < 0:
             seg = 0
@@ -310,7 +343,8 @@ def draw_ground_and_hole(surface, ground_y, hole_x, hole_y):
     hx = int(hole_x)
     hy = int(SCREEN_H - hole_y)
     half_w = int(HOLE_WIDTH * 0.5)
-    pygame.draw.rect(surface, BLACK, (hx - half_w, hy - 2, HOLE_WIDTH, 16))
+    pygame.draw.rect(surface, BLACK, (hx - half_w, hy - 2, HOLE_WIDTH, HOLE_DEPTH + 2 - HOLE_WIDTH // 2))
+    pygame.draw.circle(surface, BLACK, (hx, hy + HOLE_DEPTH - HOLE_WIDTH // 2), HOLE_WIDTH // 2)
 
     pole_x = hx + half_w + 4
     pygame.draw.line(surface, WHITE, (pole_x, hy), (pole_x, hy - 65), 3)
