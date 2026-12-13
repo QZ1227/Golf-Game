@@ -2,7 +2,7 @@
 setlocal
 
 set "TARGET=%~1"
-if not defined TARGET set "TARGET=lab4"
+if not defined TARGET set "TARGET=golf"
 if not defined LINKER set "LINKER=link.exe"
 
 if not exist "%TARGET%.asm" (

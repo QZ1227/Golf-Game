@@ -110,7 +110,7 @@ c150 REAL4 150.0
 c5 REAL4 5.0
 minusOne REAL4 -1.0
 c002 REAL4 0.02
-c052 REAL4 0.52
+c040 REAL4 0.40
 c072 REAL4 0.72
 c08 REAL4 0.8
 c09 REAL4 0.9
@@ -758,7 +758,7 @@ decelNeg:
 normalBounce:
     fld vn
     fchs
-    fmul c052
+    fmul c040
     fstp floatTemp2
     fld vn
     fcom cNeg35
