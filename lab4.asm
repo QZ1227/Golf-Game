@@ -5,10 +5,6 @@
 INCLUDE Irvine32.inc
 INCLUDE GraphWin.inc
 
-includelib WinMM.lib
-
-mciSendStringA PROTO STDCALL,lpstrCommand:PTR BYTE,lpstrReturnString:PTR BYTE,uReturnLength:DWORD,hwndCallback:DWORD
-PlaySound PROTO :PTR BYTE,:DWORD,:DWORD
 PeekMessageA PROTO :DWORD,:DWORD,:DWORD,:DWORD,:DWORD
 AdjustWindowRect PROTO :DWORD,:DWORD,:DWORD
 InvalidateRect PROTO :DWORD,:DWORD,:DWORD
@@ -19,6 +15,7 @@ LoadLibraryA PROTO :DWORD
 GetProcAddress PROTO :DWORD,:DWORD
 FreeLibrary PROTO :DWORD
 WindowProc PROTO :DWORD,:DWORD,:DWORD,:DWORD
+BuildBackground PROTO
 
 SCREEN_W EQU 1200
 SCREEN_H EQU 600
@@ -47,10 +44,21 @@ COLOR_YELLOW EQU 00FAD228h
 COLOR_ORANGE EQU 00F5821Eh
 COLOR_GRAY EQU 008C96A0h
 COLOR_CLOUDSHADE EQU 00E8F4F8h
-SND_SYNC     EQU 00000000h
+
+FPU_STATUS MACRO
+    fstsw ax
+    sahf
+    fstp st(0)
+ENDM
+
+LOAD_MM_PROC MACRO procName, procPointer
+    mov eax,winmmModule
+    invoke GetProcAddress,eax,OFFSET procName
+    mov procPointer,eax
+ENDM
 SND_ASYNC    EQU 00000001h
-SND_LOOP     EQU 00000008h
 SND_FILENAME EQU 00020000h
+SND_NODEFAULT EQU 00000002h
 
 .data
 titleText BYTE "Golf - golf_test.asm",0
@@ -78,7 +86,6 @@ one REAL4 1.0
 zero REAL4 0.0
 half REAL4 0.5
 timeStep REAL4 0.0041666667
-windStep REAL4 0.0041666667
 powerStep REAL4 2.3333333
 tenFloat REAL4 10.0
 c3 REAL4 3.0
@@ -93,27 +100,14 @@ c800 REAL4 800.0
 c1000 REAL4 1000.0
 c1190 REAL4 1190.0
 c1320 REAL4 1320.0
-c2000 REAL4 2000.0
 cNeg35 REAL4 -35.0
 cNeg120 REAL4 -120.0
 c160 REAL4 160.0
 c24 REAL4 24.0
 c18 REAL4 18.0
-c7 REAL4 7.0
-c65 REAL4 65.0
 c9 REAL4 9.0
 c150 REAL4 150.0
-c16 REAL4 16.0
-c14 REAL4 14.0
-c11 REAL4 11.0
-c4 REAL4 4.0
 c5 REAL4 5.0
-c28 REAL4 28.0
-c74 REAL4 74.0
-c72 REAL4 72.0
-c40 REAL4 40.0
-c2 REAL4 2.0
-c1 REAL4 1.0
 minusOne REAL4 -1.0
 c002 REAL4 0.02
 c052 REAL4 0.52
@@ -121,10 +115,8 @@ c072 REAL4 0.72
 c08 REAL4 0.8
 c09 REAL4 0.9
 c6875 REAL4 0.6875
-c15 REAL4 1.5
 floatTemp REAL4 ?
 floatTemp2 REAL4 ?
-floatTemp3 REAL4 ?
 intTemp SDWORD ?
 heights REAL4 7 DUP(?)
 groundY REAL4 61 DUP(?)
@@ -179,6 +171,20 @@ stretchDIBits DWORD ?
 gameMessage MSGStruct <>
 lastFrame DWORD ?
 pixels DWORD (SCREEN_W*SCREEN_H) DUP(?)
+backgroundPixels DWORD (SCREEN_W*SCREEN_H) DUP(?)
+
+winmmName BYTE "winmm.dll",0
+mciProcName BYTE "mciSendStringA",0
+soundProcName BYTE "PlaySoundA",0
+beginPeriodProcName BYTE "timeBeginPeriod",0
+endPeriodProcName BYTE "timeEndPeriod",0
+getTimeProcName BYTE "timeGetTime",0
+winmmModule DWORD ?
+pMciSendString DWORD ?
+pPlaySound DWORD ?
+pTimeBeginPeriod DWORD ?
+pTimeEndPeriod DWORD ?
+pTimeGetTime DWORD ?
 
 hitFile     BYTE "sounds\hit.wav",0
 bounceFile  BYTE "sounds\bounce.wav",0
@@ -186,12 +192,6 @@ gameoverFile BYTE "sounds\gameover.wav",0
 holeFile    BYTE "sounds\win.wav",0
 openBGM BYTE 'open "sounds\bgm.wav" type mpegvideo alias bgm',0
 playBGM BYTE 'play bgm repeat',0
-stopBGM BYTE 'stop bgm',0
-closeBGM BYTE 'close bgm',0
-SND_ASYNC    EQU 00000001h
-SND_LOOP     EQU 00000008h
-SND_FILENAME EQU 00020000h
-SND_NODEFAULT EQU 00000002h
 
 .code
 
@@ -322,6 +322,7 @@ DrawLine ENDP
 
 DrawCircle PROC USES eax ebx ecx edx esi edi
     LOCAL row:SDWORD, widthNow:SDWORD, dy2:SDWORD, r2:SDWORD
+    LOCAL x0:SDWORD, x1:SDWORD, yNow:SDWORD
     mov eax,circleR
     imul eax,eax
     mov r2,eax
@@ -345,20 +346,40 @@ circleWidth:
     jmp circleWidth
 circlePaint:
     mov widthNow,eax
-    mov eax,circleX
-    sub eax,widthNow
-    mov rx,eax
     mov eax,circleY
     add eax,row
-    mov ry,eax
+    cmp eax,0
+    jl circleNextRow
+    cmp eax,SCREEN_H
+    jge circleNextRow
+    mov yNow,eax
+    mov eax,circleX
+    sub eax,widthNow
+    mov x0,eax
     mov eax,widthNow
-    add eax,eax
+    add eax,circleX
     inc eax
-    mov rw,eax
-    mov rh,1
+    mov x1,eax
+    cmp x0,0
+    jge circleClipRight
+    mov x0,0
+circleClipRight:
+    cmp x1,SCREEN_W
+    jle circleWriteRow
+    mov x1,SCREEN_W
+circleWriteRow:
+    mov eax,x0
+    cmp eax,x1
+    jge circleNextRow
+    imul edi,yNow,SCREEN_W
+    add edi,x0
+    lea edi,pixels[edi*4]
+    mov ecx,x1
+    sub ecx,x0
     mov eax,circleColor
-    mov rc,eax
-    call DrawRect
+    cld
+    rep stosd
+circleNextRow:
     inc row
     jmp circleRow
 circleDone:
@@ -367,7 +388,7 @@ DrawCircle ENDP
 
 ; ---------- terrain and reset ----------
 GenerateGround PROC USES ebx esi edi
-    LOCAL span:DWORD, j:DWORD, t:REAL4, fade:REAL4, delta:REAL4, dY:REAL4, len:REAL4
+    LOCAL span:DWORD, j:DWORD, t:REAL4, fade:REAL4, dY:REAL4, len:REAL4
     xor esi,esi
 genHeights:
     mov eax,180
@@ -480,14 +501,15 @@ ResetLevel PROC
     fstp lastSafeX
     fld ballY
     fstp lastSafeY
+    call BuildBackground
     ret
 ResetLevel ENDP
 
 ; ---------- fixed frame physics ----------
 BallPhysics PROC USES ebx esi edi
     LOCAL stepIndex:DWORD, segmentIndex:DWORD, surf:REAL4, nx:REAL4, ny:REAL4
-    LOCAL tx:REAL4, ty:REAL4, dist:REAL4, pen:REAL4, vn:REAL4, vt:REAL4
-    LOCAL decel:REAL4, speed:REAL4, tangent:REAL4, prevY:REAL4
+    LOCAL ty:REAL4, dist:REAL4, pen:REAL4, vn:REAL4, vt:REAL4
+    LOCAL decel:REAL4, prevY:REAL4
     LOCAL leftWall:REAL4, rightWall:REAL4, floorY:REAL4
     mov stepIndex,0
 physicsStep:
@@ -511,15 +533,11 @@ physicsStep:
     fstp ballY
     fld ballX
     fcom zero
-    fstsw ax
-    sahf
-    fstp st(0)
+    FPU_STATUS
     jbe physicsOut
     fld ballX
     fcom c1190
-    fstsw ax
-    sahf
-    fstp st(0)
+    FPU_STATUS
     jae physicsOut
 
     cmp inHole,0
@@ -527,9 +545,7 @@ physicsStep:
     ; enter when the falling ball bottom crosses the green lip, inside the opening.
     fld prevY
     fcom holeY
-    fstsw ax
-    sahf
-    fstp st(0)
+    FPU_STATUS
     jb terrainPhysics
     fld holeY
     fadd ballRadius
@@ -540,17 +556,13 @@ physicsStep:
     ja terrainPhysics
     fld ballVY
     fcom zero
-    fstsw ax
-    sahf
-    fstp st(0)
+    FPU_STATUS
     jae terrainPhysics
     fld ballX
     fsub holeX
     fabs
     fcom c5
-    fstsw ax
-    sahf
-    fstp st(0)
+    FPU_STATUS
     ja terrainPhysics
     mov inHole,1
     mov settledSteps,0
@@ -565,17 +577,13 @@ inHolePhysics:
     fstp rightWall
     fld ballX
     fcom leftWall
-    fstsw ax
-    sahf
-    fstp st(0)
+    FPU_STATUS
     jae wallRight
     fld leftWall
     fstp ballX
     fld ballVX
     fcom zero
-    fstsw ax
-    sahf
-    fstp st(0)
+    FPU_STATUS
     jae wallRight
     fld ballVX
     fchs
@@ -584,17 +592,13 @@ inHolePhysics:
 wallRight:
     fld ballX
     fcom rightWall
-    fstsw ax
-    sahf
-    fstp st(0)
+    FPU_STATUS
     jbe holeFloor
     fld rightWall
     fstp ballX
     fld ballVX
     fcom zero
-    fstsw ax
-    sahf
-    fstp st(0)
+    FPU_STATUS
     jbe holeFloor
     fld ballVX
     fchs
@@ -607,17 +611,13 @@ holeFloor:
     fstp floorY
     fld ballY
     fcom floorY
-    fstsw ax
-    sahf
-    fstp st(0)
+    FPU_STATUS
     jae physicsNext
     fld floorY
     fstp ballY
     fld ballVY
     fcom zero
-    fstsw ax
-    sahf
-    fstp st(0)
+    FPU_STATUS
     jae physicsNext
     fld ballVY
     fchs
@@ -632,16 +632,12 @@ holeFloor:
     fld ballVX
     fabs
     fcom holeRestSpeed
-    fstsw ax
-    sahf
-    fstp st(0)
+    FPU_STATUS
     ja physicsNext
     fld ballVY
     fabs
     fcom holeRestSpeed
-    fstsw ax
-    sahf
-    fstp st(0)
+    FPU_STATUS
     ja physicsNext
     mov ballVX,0
     mov ballVY,0
@@ -692,9 +688,7 @@ segStore:
     fmul ny
     fst dist
     fcom ballRadius
-    fstsw ax
-    sahf
-    fstp st(0)
+    FPU_STATUS
     jae settleCheck
     ; position correction along normal
     fld ballRadius
@@ -716,9 +710,7 @@ segStore:
     faddp st(1),st(0)
     fst vn
     fcom zero
-    fstsw ax
-    sahf
-    fstp st(0)
+    FPU_STATUS
     jae settleCheck
     ; vt = velocity dot tangent
     fld ballVX
@@ -729,15 +721,11 @@ segStore:
     fstp vt
     fld ballX
     fcom c800
-    fstsw ax
-    sahf
-    fstp st(0)
+    FPU_STATUS
     jb useGroundFriction
     fld ballX
     fcom c1000
-    fstsw ax
-    sahf
-    fstp st(0)
+    FPU_STATUS
     ja useGroundFriction
     fld greenDecel
     jmp frictionChosen
@@ -749,9 +737,7 @@ frictionChosen:
     fld vt
     fabs
     fcom decel
-    fstsw ax
-    sahf
-    fstp st(0)
+    FPU_STATUS
     jae subtractDecel
     fldz
     fstp vt
@@ -759,9 +745,7 @@ frictionChosen:
 subtractDecel:
     fld vt
     fcom zero
-    fstsw ax
-    sahf
-    fstp st(0)
+    FPU_STATUS
     jb decelNeg
     fld vt
     fsub decel
@@ -778,12 +762,14 @@ normalBounce:
     fstp floatTemp2
     fld vn
     fcom cNeg35
-    fstsw ax
-    sahf
-    fstp st(0)
-    jb bounceUse
+    FPU_STATUS
+    jb playBounce
     fldz
     fstp floatTemp2
+    jmp bounceUse
+playBounce:
+    mov eax,OFFSET bounceFile
+    call PlayWaveSound
 bounceUse:
     fld vt
     fmul ny
@@ -802,8 +788,6 @@ bounceUse:
     fmul ny
     faddp st(1),st(0)
     fstp ballVY
-    call PlayStop
-    call PlayBounceSound
 settleCheck:
     ; sleeping criterion mirrors golf_test.py (12 substeps, low speed and contact).
     fld ballY
@@ -812,9 +796,7 @@ settleCheck:
     fsub ballRadius
     fabs
     fcom c002
-    fstsw ax
-    sahf
-    fstp st(0)
+    FPU_STATUS
     ja clearSettle
     fld ballVX
     fmul nx
@@ -823,9 +805,7 @@ settleCheck:
     faddp st(1),st(0)
     fabs
     fcom half
-    fstsw ax
-    sahf
-    fstp st(0)
+    FPU_STATUS
     ja clearSettle
     fld ballVX
     fmul ballVX
@@ -833,9 +813,7 @@ settleCheck:
     fmul ballVY
     faddp st(1),st(0)
     fcom c45
-    fstsw ax
-    sahf
-    fstp st(0)
+    FPU_STATUS
     jae clearSettle
     inc settledSteps
     cmp settledSteps,12
@@ -862,13 +840,12 @@ BallPhysics ENDP
 
 ; ---------- drawing ----------
 DrawClouds PROC USES esi edi
-    LOCAL i:DWORD, x:SDWORD, y:SDWORD, r:SDWORD, off:SDWORD
+    LOCAL i:DWORD, x:SDWORD, y:SDWORD, sideR:SDWORD, midR:SDWORD, off:SDWORD
     mov i,0
 cloudLoop:
     mov eax,i
     fld cloudX[eax*4]
     fistp intTemp
-    mov x,eax
     mov eax,intTemp
     mov x,eax
     mov eax,i
@@ -876,29 +853,30 @@ cloudLoop:
     mov y,eax
     mov eax,i
     fld cloudScale[eax*4]
+    fmul c18
+    fistp intTemp
+    mov eax,intTemp
+    mov sideR,eax
+    mov eax,i
+    fld cloudScale[eax*4]
     fmul c24
     fistp intTemp
-    mov r,eax
     mov eax,intTemp
-    mov r,eax
+    mov midR,eax
     mov eax,i
     fld cloudScale[eax*4]
     fmul c20
     fistp intTemp
     mov eax,intTemp
     mov off,eax
-    ; three shade puffs then three white puffs
+    ; Three shaded puffs.
     mov eax,x
     sub eax,off
     mov circleX,eax
     mov eax,y
     add eax,7
     mov circleY,eax
-    mov eax,i
-    fld cloudScale[eax*4]
-    fmul c18
-    fistp intTemp
-    mov eax,intTemp
+    mov eax,sideR
     mov circleR,eax
     mov circleColor,COLOR_CLOUDSHADE
     call DrawCircle
@@ -908,21 +886,14 @@ cloudLoop:
     call DrawCircle
     mov eax,x
     mov circleX,eax
-    mov eax,i
-    fld cloudScale[eax*4]
-    fmul c24
-    fistp intTemp
-    mov eax,intTemp
+    mov eax,midR
     mov circleR,eax
     call DrawCircle
+    ; Three white puffs.
     mov circleColor,COLOR_WHITE
     mov eax,y
     mov circleY,eax
-    mov eax,i
-    fld cloudScale[eax*4]
-    fmul c18
-    fistp intTemp
-    mov eax,intTemp
+    mov eax,sideR
     mov circleR,eax
     mov eax,x
     sub eax,off
@@ -934,11 +905,7 @@ cloudLoop:
     call DrawCircle
     mov eax,x
     mov circleX,eax
-    mov eax,i
-    fld cloudScale[eax*4]
-    fmul c24
-    fistp intTemp
-    mov eax,intTemp
+    mov eax,midR
     mov circleR,eax
     call DrawCircle
     inc i
@@ -948,10 +915,9 @@ cloudLoop:
 DrawClouds ENDP
 
 DrawGroundHole PROC USES eax ebx ecx edx esi edi
-    LOCAL x:DWORD, y:SDWORD, prevY:SDWORD
+    LOCAL x:DWORD, y:SDWORD
     LOCAL flagTop:SDWORD, flagRow:DWORD, flagSpan:DWORD
     mov x,0
-    mov prevY,0
 groundColumn:
     ; interpolate a ground sample for every screen x.
     mov eax,x
@@ -1107,6 +1073,21 @@ flagFillSpan:
     ret
 DrawGroundHole ENDP
 
+; Render and cache the static sky, terrain and hole once per level.
+BuildBackground PROC USES eax ecx esi edi
+    cld
+    mov edi,OFFSET pixels
+    mov ecx,LENGTHOF pixels
+    mov eax,COLOR_SKY
+    rep stosd
+    call DrawGroundHole
+    mov esi,OFFSET pixels
+    mov edi,OFFSET backgroundPixels
+    mov ecx,LENGTHOF pixels
+    rep movsd
+    ret
+BuildBackground ENDP
+
 DrawBall PROC
     fld ballX
     fistp intTemp
@@ -1171,15 +1152,11 @@ aimLenReady:
     jne aimColorReady
     fld power
     fcom c45
-    fstsw ax
-    sahf
-    fstp st(0)
+    FPU_STATUS
     jb aimGreen
     fld power
     fcom c80
-    fstsw ax
-    sahf
-    fstp st(0)
+    FPU_STATUS
     jb aimOrange
     mov colorNow,COLOR_RED
     jmp aimColorReady
@@ -1234,7 +1211,6 @@ aimColorReady:
     mov rc,eax
     call DrawRect
 aimDone:
-    call PlayHitSound
     ret
 DrawAim ENDP
 
@@ -1339,9 +1315,7 @@ cloudUpdate:
     fstp cloudX[eax*4]
     fld cloudX[eax*4]
     fcom c1320
-    fstsw ax
-    sahf
-    fstp st(0)
+    FPU_STATUS
     jbe cloudCheckLeft
     fld cNeg120
     mov eax,i
@@ -1351,9 +1325,7 @@ cloudCheckLeft:
     mov eax,i
     fld cloudX[eax*4]
     fcom cNeg120
-    fstsw ax
-    sahf
-    fstp st(0)
+    FPU_STATUS
     jae cloudNext
     fld c1320
     mov eax,i
@@ -1365,14 +1337,13 @@ cloudNext:
     ret
 UpdateClouds ENDP
 
-RenderFrame PROC USES edi
+RenderFrame PROC USES esi edi
     cld
+    mov esi,OFFSET backgroundPixels
     mov edi,OFFSET pixels
     mov ecx,LENGTHOF pixels
-    mov eax,COLOR_SKY
-    rep stosd
+    rep movsd
     call DrawClouds
-    call DrawGroundHole
     call DrawBall
     cmp gameState,STATE_AIMING
     je renderAim
@@ -1457,6 +1428,8 @@ HandleKeyUp PROC USES eax ebx
     dec shotsLeft
     mov power,0
     mov gameState,STATE_MOVING
+    mov eax,OFFSET hitFile
+    call PlayWaveSound
 keyUpDone:
     ret
 HandleKeyUp ENDP
@@ -1471,9 +1444,7 @@ UpdateGame PROC USES eax ebx
     fstp power
     fld power
     fcom c100
-    fstsw ax
-    sahf
-    fstp st(0)
+    FPU_STATUS
     jbe powerCheckLow
     fld c100
     fstp power
@@ -1483,9 +1454,7 @@ UpdateGame PROC USES eax ebx
 powerCheckLow:
     fld power
     fcom zero
-    fstsw ax
-    sahf
-    fstp st(0)
+    FPU_STATUS
     jae updateDone
     mov power,0
     fld one
@@ -1503,12 +1472,9 @@ updateMoving:
     jne updateDone
     cmp shotsLeft,0
     jle setLose
-    ;call RandomWind
     fld ballX
     fcom holeX
-    fstsw ax
-    sahf
-    fstp st(0)
+    FPU_STATUS
     jbe defaultAimRight
     mov aimIndex,17
     jmp setAiming
@@ -1526,12 +1492,9 @@ restoreBall:
     mov ballVY,0
     cmp shotsLeft,0
     jle setLose
-    ;call RandomWind
     fld ballX
     fcom holeX
-    fstsw ax
-    sahf
-    fstp st(0)
+    FPU_STATUS
     jbe restoreAimRight
     mov aimIndex,17
     jmp setAiming
@@ -1540,11 +1503,13 @@ restoreAimRight:
     jmp setAiming
 setLose:
     mov gameState,STATE_LOSE
-    call PlayLoseSound
+    mov eax,OFFSET gameoverFile
+    call PlayWaveSound
     jmp updateDone
 setWin:
     mov gameState,STATE_WIN
-    call PlayHoleSound
+    mov eax,OFFSET holeFile
+    call PlayWaveSound
 updateDone:
     ret
 UpdateGame ENDP
@@ -1608,54 +1573,56 @@ windowDefault:
     ret
 WindowProc ENDP
 
+LoadWinMM PROC
+    invoke LoadLibraryA,OFFSET winmmName
+    mov winmmModule,eax
+    test eax,eax
+    jz winmmLoadDone
+    LOAD_MM_PROC mciProcName,pMciSendString
+    LOAD_MM_PROC soundProcName,pPlaySound
+    LOAD_MM_PROC beginPeriodProcName,pTimeBeginPeriod
+    LOAD_MM_PROC endPeriodProcName,pTimeEndPeriod
+    LOAD_MM_PROC getTimeProcName,pTimeGetTime
+winmmLoadDone:
+    ret
+LoadWinMM ENDP
+
+GetFrameTime PROC
+    cmp pTimeGetTime,0
+    je frameTimeFallback
+    call DWORD PTR [pTimeGetTime]
+    ret
+frameTimeFallback:
+    invoke GetTickCount
+    ret
+GetFrameTime ENDP
+
 PlayBGMSound PROC
-
-    INVOKE mciSendStringA,
-        ADDR openBGM,
-        0, 0, 0
-
-    INVOKE mciSendStringA,
-        ADDR playBGM,
-        0, 0, 0
-
+    cmp pMciSendString,0
+    je bgmDone
+    push 0
+    push 0
+    push 0
+    push OFFSET openBGM
+    call DWORD PTR [pMciSendString]
+    push 0
+    push 0
+    push 0
+    push OFFSET playBGM
+    call DWORD PTR [pMciSendString]
+bgmDone:
     ret
-
 PlayBGMSound ENDP
-PlayHitSound PROC
-    INVOKE PlaySound,
-        ADDR hitFile,
-        0,
-        SND_ASYNC OR SND_FILENAME OR SND_NODEFAULT
+PlayWaveSound PROC
+    cmp pPlaySound,0
+    je waveSoundDone
+    push SND_ASYNC OR SND_FILENAME OR SND_NODEFAULT
+    push 0
+    push eax
+    call DWORD PTR [pPlaySound]
+waveSoundDone:
     ret
-PlayHitSound ENDP
-PlayBounceSound PROC
-    INVOKE PlaySound,
-        ADDR bounceFile,
-        0,
-        SND_ASYNC OR SND_FILENAME OR SND_NODEFAULT
-    ret
-PlayBounceSound ENDP
-PlayStop PROC
-    INVOKE PlaySound,
-        0,
-        0,
-        0
-    ret
-PlayStop ENDP
-PlayHoleSound PROC
-    INVOKE PlaySound,
-        ADDR holeFile,
-        0,
-        SND_ASYNC OR SND_FILENAME OR SND_NODEFAULT
-    ret
-PlayHoleSound ENDP
-PlayLoseSound PROC
-    INVOKE PlaySound,
-        ADDR gameoverFile,
-        0,
-        SND_ASYNC OR SND_FILENAME OR SND_NODEFAULT
-    ret
-PlayLoseSound ENDP
+PlayWaveSound ENDP
 
 InitWindow PROC
     invoke LoadLibraryA,OFFSET gdiName
@@ -1690,6 +1657,12 @@ initDone:
 InitWindow ENDP
 
 start PROC
+    call LoadWinMM
+    cmp pTimeBeginPeriod,0
+    je frameTimerReady
+    push 1
+    call DWORD PTR [pTimeBeginPeriod]
+frameTimerReady:
     call Randomize
     call ResetLevel
     call InitWindow
@@ -1701,7 +1674,7 @@ start PROC
     call RenderFrame
     invoke InvalidateRect,windowHandle,0,0
     invoke UpdateWindow,windowHandle
-    invoke GetTickCount
+    call GetFrameTime
     mov lastFrame,eax
 frameLoop:
     invoke PeekMessageA,OFFSET gameMessage,0,0,0,1
@@ -1714,7 +1687,7 @@ frameLoop:
 frameSimulate:
     call UpdateGame
     call RenderFrame
-    invoke GetTickCount
+    call GetFrameTime
     mov ecx,eax
     sub ecx,lastFrame
     cmp ecx,FPS_MS
@@ -1722,7 +1695,7 @@ frameSimulate:
     invoke Sleep,1
     jmp frameSimulateWait
 frameSimulateWait:
-    invoke GetTickCount
+    call GetFrameTime
     mov ecx,eax
     sub ecx,lastFrame
     cmp ecx,FPS_MS
@@ -1733,9 +1706,27 @@ framePresent:
     invoke UpdateWindow,windowHandle
     jmp frameLoop
 gameDone:
+    cmp pTimeEndPeriod,0
+    je gameDoneTimerReady
+    push 1
+    call DWORD PTR [pTimeEndPeriod]
+gameDoneTimerReady:
+    cmp winmmModule,0
+    je gameDoneWinMMReady
+    invoke FreeLibrary,winmmModule
+gameDoneWinMMReady:
     invoke FreeLibrary,gdiModule
     exit
 startupFailed:
+    cmp pTimeEndPeriod,0
+    je startupTimerReady
+    push 1
+    call DWORD PTR [pTimeEndPeriod]
+startupTimerReady:
+    cmp winmmModule,0
+    je startupWinMMReady
+    invoke FreeLibrary,winmmModule
+startupWinMMReady:
     invoke MessageBoxA,0,OFFSET initFailure,OFFSET titleText,0
     invoke ExitProcess,1
 start ENDP
