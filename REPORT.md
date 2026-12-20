@@ -1,10 +1,10 @@
-# 組合語言期末專題書面報告｜Golf
+# 組合語言期末專題書面報告｜Golf Game
 
 | 欄位 | 內容 |
 | --- | --- |
-| 組員姓名／學號 | [待確認組員] |
+| 組員姓名／學號 | 邱澤114502569、江萊114502530、李燿全114502529 |
 | 正式原始碼與執行檔 | `golf.asm`、`golf.exe` |
-| 繳交截止 | 2026-12-22 12:30（台灣時間） |
+
 
 ## 1. 專題簡介與目標
 
@@ -72,17 +72,17 @@ start → LoadWinMM / 計時設定 → Randomize → ResetLevel → InitWindow
 
 | PROC | 輸入、輸出與呼叫關係 | 組員分工 |
 | --- | --- | --- |
-| `start`、`InitWindow` | `start` 初始化並管理迴圈。 `InitWindow` 讀取視窗設定，載入 GDI32、註冊類別並建立視窗，`EAX` 回傳 HWND，失敗為 0 | [待確認組員] |
-| `WindowProc` | Win32 傳入 HWND、訊息、WPARAM、LPARAM，`EAX` 回傳 LRESULT。轉派按鍵，或從 `pixels` 繪製視窗 | [待確認組員] |
-| `HandleKeyDown`、`HandleKeyUp` | 從 `keyValue` 讀虛擬鍵值，配合 `gameState` 更新狀態。前者可呼叫 `ResetLevel`，後者寫入起點、球速與桿數並呼叫 `PlayWaveSound` | [待確認組員] |
-| `GenerateGround` | 呼叫 Irvine32 的 `RandomRange`，寫入 `heights`、`groundY`、`normalX`、`normalY` 與 `holeY` | [待確認組員] |
-| `ResetLevel`、`ResetBall`、`RandomWind` | `ResetLevel` 呼叫 `GenerateGround`、`ResetBall`、`RandomWind` 與 `BuildBackground`。起球中心 X 為 160，高度為取樣點 8 加上半徑除以法線 Y 分量。風力為 −100 至 100 的整數，存入 `windAx` | [待確認組員] |
-| `UpdateGame`、`UpdateClouds` | 讀狀態、風力與桿數，更新雲朵和蓄力。移動時呼叫 `BallPhysics`，依結果轉移狀態並觸發事件音效 | [待確認組員] |
-| `BallPhysics` | 讀寫球、地形、風力與洞內狀態。 `EAX` 為 0 持續移動、1 越界、2 地面停穩、3 洞內停穩。較大反彈呼叫 `PlayWaveSound` | [待確認組員] |
-| `BuildBackground`、`RenderFrame` | `BuildBackground` 呼叫 `DrawGroundHole` 後快取背景。 `RenderFrame` 複製背景，再呼叫 `DrawClouds`、`DrawBall`、適用時呼叫 `DrawAim`，最後呼叫 `DrawHud` | [待確認組員] |
-| `DrawRect`、`DrawLine`、`DrawCircle` | 以 `rx/ry/rw/rh/rc`、`lx1/ly1/lx2/ly2/lc` 或 `circleX/circleY/circleR/circleColor` 傳入圖元，裁切後寫入 `pixels`。 `DrawLine` 透過 `DrawRect` 寫像素 | [待確認組員] |
-| `LoadWinMM`、`GetFrameTime` | 前者寫入 WinMM 模組和函式指標。後者以 `EAX` 回傳毫秒計時值 | [待確認組員] |
-| `PlayBGMSound`、`PlayWaveSound` | 前者使用資料段的 MCI 命令。後者以 `EAX` 接收 WAV 路徑，透過 `PlaySoundA` 非同步提交播放，呼叫端未使用 API 回傳值 | [待確認組員] |
+| `start`、`InitWindow` | `start` 初始化並管理迴圈。 `InitWindow` 讀取視窗設定，載入 GDI32、註冊類別並建立視窗，`EAX` 回傳 HWND，失敗為 0 | 李燿全 |
+| `WindowProc` | Win32 傳入 HWND、訊息、WPARAM、LPARAM，`EAX` 回傳 LRESULT。轉派按鍵，或從 `pixels` 繪製視窗 | 李燿全 |
+| `HandleKeyDown`、`HandleKeyUp` | 從 `keyValue` 讀虛擬鍵值，配合 `gameState` 更新狀態。前者可呼叫 `ResetLevel`，後者寫入起點、球速與桿數並呼叫 `PlayWaveSound` | 邱澤 |
+| `GenerateGround` | 呼叫 Irvine32 的 `RandomRange`，寫入 `heights`、`groundY`、`normalX`、`normalY` 與 `holeY` | 李燿全 |
+| `ResetLevel`、`ResetBall`、`RandomWind` | `ResetLevel` 呼叫 `GenerateGround`、`ResetBall`、`RandomWind` 與 `BuildBackground`。起球中心 X 為 160，高度為取樣點 8 加上半徑除以法線 Y 分量。風力為 −100 至 100 的整數，存入 `windAx` | 邱澤、李燿全 |
+| `UpdateGame`、`UpdateClouds` | 讀狀態、風力與桿數，更新雲朵和蓄力。移動時呼叫 `BallPhysics`，依結果轉移狀態並觸發事件音效 | 邱澤 |
+| `BallPhysics` | 讀寫球、地形、風力與洞內狀態。 `EAX` 為 0 持續移動、1 越界、2 地面停穩、3 洞內停穩。較大反彈呼叫 `PlayWaveSound` | 邱澤 |
+| `BuildBackground`、`RenderFrame` | `BuildBackground` 呼叫 `DrawGroundHole` 後快取背景。 `RenderFrame` 複製背景，再呼叫 `DrawClouds`、`DrawBall`、適用時呼叫 `DrawAim`，最後呼叫 `DrawHud` | 邱澤、李燿全 |
+| `DrawRect`、`DrawLine`、`DrawCircle` | 以 `rx/ry/rw/rh/rc`、`lx1/ly1/lx2/ly2/lc` 或 `circleX/circleY/circleR/circleColor` 傳入圖元，裁切後寫入 `pixels`。 `DrawLine` 透過 `DrawRect` 寫像素 | 邱澤 |
+| `LoadWinMM`、`GetFrameTime` | 前者寫入 WinMM 模組和函式指標。後者以 `EAX` 回傳毫秒計時值 | 邱澤 |
+| `PlayBGMSound`、`PlayWaveSound` | 前者使用資料段的 MCI 命令。後者以 `EAX` 接收 WAV 路徑，透過 `PlaySoundA` 非同步提交播放，呼叫端未使用 API 回傳值 | 江萊 |
 
 ## 6. 技術難點與解決方案
 
